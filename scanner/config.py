@@ -30,7 +30,7 @@ BATTERY_READ_INTERVAL_S = 5  # how often to read the ADS
 BATTERY_WINDOW_S = 30        # median over this time window
 BATTERY_ENABLED = True       # read the battery and shut down when empty (keep on!)
 BATTERY_SHOW = True          # always show the battery level (False = only when low)
-BATTERY_LOG = True          # discharge test: voltage -> battery_log.csv once a minute
+BATTERY_LOG = False          # discharge test: voltage -> battery_log.csv once a minute
 
 # --- Barcode scanner (GM67 on UART) -------------------------------------------
 SCANNER_PORT = "/dev/serial0"
@@ -45,6 +45,12 @@ CAMERA_HEIGHT = 1296
 RESULT_SHOW_S = 5.0     # how long a result stays on screen
 
 # --- Main station (Pi 5) ------------------------------------------------------
-SERVER_URL = "http://my-beautiful-RPi.local:8000"
+# Addresses of the server, in order of preference: the first one at home (mDNS), the second
+# anywhere through Tailscale (the station's Tailscale name from `tailscale status`, or its
+# 100.x.y.z address if the name does not resolve)
+SERVER_URLS = [
+    "http://my-beautiful-RPi.local:8000",
+    "http://my-beautiful-rpi:8000",
+]
 KEEP_LOCAL_PHOTOS = False   # keep photos in captures/ after a successful upload
 SERVER_CHECK_S = 10     # how often to check the server, seconds

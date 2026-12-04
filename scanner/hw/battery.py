@@ -15,9 +15,12 @@ log = logging.getLogger("battery")
 # Pack voltage (2S Li-ion, light load) -> state of charge, %.
 # Rough values; 0 % is our safe cut-off, not the cell's absolute minimum.
 # Replace with numbers from your own discharge test.
+# Measured with a discharge test (Nov 2026, tools/discharge_report.py): the idle scanner ran
+# 21 h 24 min from "charger full" (8.07 V as the scanner sees it) to the automatic shutdown.
 SOC_TABLE = [
-    (8.30, 100), (8.10, 90), (7.95, 80), (7.85, 70), (7.75, 60),
-    (7.65, 50), (7.55, 40), (7.45, 30), (7.30, 20), (7.10, 10), (6.60, 0),
+    (8.07, 100), (7.93, 90), (7.77, 80), (7.66, 70),
+    (7.49, 60), (7.37, 50), (7.24, 40), (7.14, 30),
+    (7.00, 20), (6.84, 10), (6.62, 0),
 ]
 
 

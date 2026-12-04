@@ -148,7 +148,9 @@ battery    ┤
                  └── divider 100k/47k ──► ADS1115 A0   (voltage measurement)
 ```
 
-- Full battery: about 8.2–8.4 V; warning below 7.0 V; shutdown below 6.6 V.
+- Full battery: about 8.2–8.4 V at the battery, about 8.07 V as the scanner measures it in
+  `RUN` right after a full charge; warning below 7.0 V; shutdown below 6.6 V.
+- Runtime (idle scanner, measured): **21 h 24 min** from a full charge to the automatic shutdown.
 - Charging current measured with a USB tester: about 0.58 A at 5.2 V.
 
 ### Connections to the Pi (BCM numbering, physical pin)
@@ -309,6 +311,56 @@ rpicam-still --nopreview --timeout 1000 --autofocus-on-capture --autofocus-range
 - After a successful upload the photo is deleted from the scanner (`KEEP_LOCAL_PHOTOS = True` keeps
   it); after an error it stays in `captures/` and is deleted after 14 days (at the app start,
   `CAPTURE_KEEP_DAYS` in `app.py`).
+- **Two addresses** (`SERVER_URLS`): first the home one (`my-beautiful-RPi.local`), then the
+  Tailscale one (away from home, next section). The health check and the requests use whichever
+  answered last; while on the Tailscale address, the home one is tried again every minute, so
+  back home the scanner returns to the direct connection by itself. The log says
+  `server reachable via …` when the address changes.
+- A request goes to the other address only if the connection could not be made at all (name not
+  found, refused, connect timeout): then it surely did not reach the server. A connection lost in
+  the middle, or an answer that takes too long, is never sent again — it may have been processed
+  already, and a second `/barcode` could save the product twice.
+
+### Away from home: Tailscale
+
+The scanner can be used anywhere with internet (for example the phone's hotspot) while the
+station stays at home. [Tailscale](https://tailscale.com) connects both Pis into a private
+network: the server is not reachable from the internet (its API has no password), it works
+behind the mobile operator's NAT and without a public IPv4 at home (DS-Lite), and the traffic
+is encrypted (WireGuard). The free Personal plan is enough. Nothing changes on the Pi 5 side:
+the server already listens on all interfaces.
+
+1. Create a Tailscale account (sign in with GitHub, Google, Microsoft or Apple).
+2. On the Pi 5 and on the scanner (and on the PC, if you want to deploy from anywhere):
+   ```bash
+   curl -fsSL https://tailscale.com/install.sh | sh
+   sudo tailscale up            # prints a link: open it and sign in
+   ```
+   Tailscale starts at boot by itself (`tailscaled` service).
+3. Admin console → Machines → for both Pis: **Disable key expiry**. Otherwise the keys expire
+   after a few months and the scanner suddenly needs a new sign-in.
+4. Check the station's name on the scanner and that the server answers through it:
+   ```bash
+   tailscale status                                # line with the Pi 5: 100.x.y.z  my-beautiful-rpi …
+   curl http://my-beautiful-rpi:8000/health        # {"status": "ok", …}
+   ```
+   If the name is different, put it into `SERVER_URLS` in `config.py`. If it does not resolve,
+   use the address instead: `http://100.x.y.z:8000` (it stays the same).
+5. Add the phone's hotspot as a second Wi-Fi network of the scanner (works at home too, the
+   hotspot does not need to be on). The scanner joins whichever network is around; with the
+   priority below the home Wi-Fi wins when both are:
+   ```bash
+   sudo nmcli connection add type wifi con-name hotspot ifname wlan0 ssid "HOTSPOT_NAME" \
+        wifi-sec.key-mgmt wpa-psk wifi-sec.psk "PASSWORD" connection.autoconnect-priority -1
+   ```
+6. Test at home: turn the hotspot on, then switch the scanner to it
+   (`ssh scanner 'sudo nmcli connection up hotspot'` — the SSH session drops, that is expected).
+   The status icon is offline for a moment and comes back: the scanner now goes through
+   Tailscale. Turn the hotspot off: the scanner returns to the home Wi-Fi and, within a minute,
+   to the home address.
+
+Mobile data: a photo is about 640 KB, so 100 scans are about 65 MB; the health checks every
+10 s are tiny. The Telegram bot works anywhere anyway.
 
 ### Screen (`ui/display.py` + `ui/screens.py`)
 
@@ -336,7 +388,7 @@ rpicam-still --nopreview --timeout 1000 --autofocus-on-capture --autofocus-range
 | `SCANNER_PORT`, `SCANNER_BAUD` | `/dev/serial0`, 9600 | GM67 |
 | `SCANNER_WAKE_BYTE` | **`True` on this device** | wake the GM67 with a `0x00` byte before a command |
 | `RESULT_SHOW_S` | 5 | how long a result stays on the screen |
-| `SERVER_URL` | `http://my-beautiful-RPi.local:8000` | server |
+| `SERVER_URLS` | `http://my-beautiful-RPi.local:8000`, `http://my-beautiful-rpi:8000` | server: at home, then through Tailscale |
 | `KEEP_LOCAL_PHOTOS` | `False` | keep photos on the scanner after upload |
 | `SERVER_CHECK_S` | 10 | how often the connection is checked |
 
@@ -393,9 +445,11 @@ may be in USB mode) and **"9600bps"** from the manual.
 
 - `hw/battery.py` reads A0 every 5 s (raw ADS1115 request, config `0xC383`, ±4.096 V),
   takes the median over 30 s and converts it to percent with `SOC_TABLE`.
-- Below 7.0 V: a full-screen "LOW BATTERY" once, then "LOW" in the status bar.
+- Below 7.0 V (about 20 %, 4 h 20 min before the shutdown when idle): a full-screen
+  "LOW BATTERY" once, then "LOW" in the status bar.
 - Below 6.6 V for 30 s in a row: automatic shutdown.
-- `SOC_TABLE` is **approximate**; refine it with a discharge test (below).
+- `SOC_TABLE` is **measured** with a discharge test (below, Nov 2026). Repeat the test if the
+  battery, the charger or the wiring changes.
 
 ### Discharge test
 
@@ -423,7 +477,9 @@ automatic shutdown at 6.6 V really works.
 The log may also hold lines from before the charge or from switching the scanner on again to
 fetch it: the report splits it at pauses of more than 5 minutes and uses the longest run. It
 warns if that run does not start with a full battery (below 8.2 V) or does not end at the
-cut-off (the test was stopped too early). It assumes a steady load: the used charge grows
+cut-off (the test was stopped too early). A last line that jumps up is ignored: the shutdown
+runs in the battery thread, so one more line may be written while the system shuts down and the
+load is gone. It assumes a steady load: the used charge grows
 linearly with time, so 100 % is the first line of the run and 0 % its last one (our safe
 cut-off, not empty cells).
 
@@ -677,11 +733,12 @@ pgrep -af bot.py                          # must be exactly one
 /usr/sbin/i2cdetect -y 1                  # scanner: 3c (OLED) and 48 (ADS1115)
 vcgencmd get_throttled                    # 0x0 = power supply is fine
 curl http://my-beautiful-RPi.local:8000/health    # from the scanner: can it see the server
+tailscale status                          # both Pis: Tailscale connected, names and addresses
 timedatectl                               # Pi 5: time zone Europe/Berlin
 ```
 
 `scanner/config.py` in the repo holds the values of this particular scanner
-(`K_CAL = 1.0055`, `SCANNER_WAKE_BYTE = True`, `SERVER_URL`), so the deploy can safely overwrite it.
+(`K_CAL = 1.0055`, `SCANNER_WAKE_BYTE = True`, `SERVER_URLS`), so the deploy can safely overwrite it.
 
 ### Backups
 
@@ -732,7 +789,7 @@ tripped; afterwards the battery showed about 7 V and works normally.
 
 ## 11. Open tasks
 **Hardware**
-- [ ] Discharge test: refine `SOC_TABLE`, measure the runtime (tools ready, section 6)
+- [x] Discharge test: `SOC_TABLE` measured, runtime 21 h 24 min idle (section 6)
 
 # 12. Ideas for the future
 - [ ] Add axelerometer to the scanner: wake up the Pi when it is picked up during sleep mode.

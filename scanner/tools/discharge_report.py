@@ -19,6 +19,7 @@ WARN_V = 7.0          # BATTERY_WARN_V in config.py: how much time is left after
 CUTOFF_V = 6.6        # BATTERY_CUTOFF_V: a finished test ends close to it
 FULL_V = 8.2          # a test that starts lower did not start with a full battery
 GAP_S = 5 * 60        # a longer pause between lines = the scanner was off or restarted
+REBOUND_V = 0.05      # a last line this much higher = written during the shutdown, ignored
 
 
 def voltage_at(rows, t):
@@ -52,6 +53,11 @@ def main(path):
     if len(runs) > 1:
         print(f"{len(runs)} runs in the file (the scanner was switched off in between), "
               f"using the longest one")
+    # The automatic shutdown runs in the battery thread, so a line may still be written while
+    # the system shuts down: the load is gone and the voltage jumps up. That is not the end.
+    while len(rows) > 2 and rows[-1][1] - rows[-2][1] > REBOUND_V:
+        print(f"Ignoring the last line ({rows[-1][1]:.2f} V): written during the shutdown")
+        rows = rows[:-1]
     if len(rows) < 30:
         sys.exit(f"the longest run has only {len(rows)} lines: the test needs to run until "
                  f"the automatic shutdown")
@@ -61,8 +67,8 @@ def main(path):
     print(f"Lines:   {len(rows)}")
     print(f"Runtime: {hours(total)}  ({rows[0][1]:.2f} V -> {rows[-1][1]:.2f} V)")
     if rows[0][1] < FULL_V:
-        print(f"WARNING: the run starts at {rows[0][1]:.2f} V — the battery was not full, "
-              f"the runtime is too short")
+        print(f"WARNING: the run starts at {rows[0][1]:.2f} V — the battery was not full, or "
+              f"the scanner sees less than the battery has (check with a multimeter)")
     if rows[-1][1] > CUTOFF_V + 0.1:
         print(f"WARNING: the run ends at {rows[-1][1]:.2f} V, not at the cut-off "
               f"({CUTOFF_V} V) — the test was stopped before the automatic shutdown")
